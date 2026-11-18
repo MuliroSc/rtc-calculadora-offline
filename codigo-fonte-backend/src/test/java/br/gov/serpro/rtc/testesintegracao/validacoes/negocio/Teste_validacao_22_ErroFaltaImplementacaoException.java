@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,16 +24,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import br.gov.serpro.rtc.api.model.input.OperacaoInput;
 import br.gov.serpro.rtc.domain.service.CalculadoraService;
+import br.gov.serpro.rtc.domain.service.ObservabilidadeService;
+import br.gov.serpro.rtc.domain.service.collector.ErrosCalculoException;
 import br.gov.serpro.rtc.domain.service.exception.ErroFaltaImplementacaoException;
-import br.gov.serpro.rtc.util.JsonResourceObjectMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(locations = "classpath:application-testes.yml")
 @ActiveProfiles("testes")
 class Teste_validacao_22_ErroFaltaImplementacaoException {
-
-    private static JsonResourceObjectMapper<OperacaoInput> mapper;
 
     @Autowired
     private MockMvc mockMvc;
@@ -44,23 +42,35 @@ class Teste_validacao_22_ErroFaltaImplementacaoException {
 
     @Autowired
     private CalculadoraService calculadoraService;
+
+    @Autowired
+    private ObservabilidadeService observabilidadeService;
     
     private OperacaoInput operacao; 
-
-    @BeforeAll
-    static void setup() {
-        mapper = new JsonResourceObjectMapper<>(OperacaoInput.class);
-    }
 
     @BeforeEach
     void beforeEach(
             final @Value("classpath:entradas/validacoes/Teste_validacao_22_ErroFaltaImplementacaoException.json") Resource resourceFile)
             throws Exception {
-        operacao = mapper.loadTestJson(resourceFile);
+        operacao = objectMapper.readValue(resourceFile.getInputStream(), OperacaoInput.class);
     }
 
     @Test
     void teste_service_CalcularTributos() {
+        assertThatThrownBy(() -> calculadoraService.calcularTributos(operacao))
+                .isExactlyInstanceOf(ErroFaltaImplementacaoException.class);
+    }
+
+    @Test
+    void teste_service_CalcularTributos_NFeAbi() {
+        operacao.setTpDoc(77);
+        assertThatThrownBy(() -> calculadoraService.calcularTributos(operacao))
+                .isExactlyInstanceOf(ErroFaltaImplementacaoException.class);
+    }
+
+    @Test
+    void teste_service_CalcularTributos_Dere() {
+        operacao.setTpDoc(94);
         assertThatThrownBy(() -> calculadoraService.calcularTributos(operacao))
                 .isExactlyInstanceOf(ErroFaltaImplementacaoException.class);
     }
@@ -73,6 +83,35 @@ class Teste_validacao_22_ErroFaltaImplementacaoException {
                 .content(jsonContent))
                 .andExpect(status().is4xxClientError())
                 .andExpect(jsonPath("$.title").value("Classificação tributária em desenvolvimento"));
+    }
+
+    @Test
+    void teste_controller_CalcularTributos_NFeAbi() throws Exception {
+        operacao.setTpDoc(77);
+        final String jsonContent = objectMapper.writeValueAsString(operacao);
+        mockMvc.perform(post("/calculadora/regime-geral")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(jsonContent))
+                .andExpect(status().is4xxClientError())
+                .andExpect(jsonPath("$.title").value("Classificação tributária em desenvolvimento"));
+    }
+
+    @Test
+    void teste_observabilidade_CalcularTributos_NFeAbi() {
+        operacao.setTpDoc(77);
+        assertThatThrownBy(() -> observabilidadeService.processarOperacao(operacao, "http://localhost:8080"))
+                .isExactlyInstanceOf(ErrosCalculoException.class);
+    }
+
+    @Test
+    void teste_controllerObservabilidade_CalcularTributos_NFeAbi() throws Exception {
+        operacao.setTpDoc(77);
+        final String jsonContent = objectMapper.writeValueAsString(operacao);
+        mockMvc.perform(post("/calculadora/observabilidade/regime-geral")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(jsonContent))
+                .andExpect(status().is4xxClientError())
+                .andExpect(jsonPath("$.errors[0].code").value("CAL-007"));
     }
 
 }
